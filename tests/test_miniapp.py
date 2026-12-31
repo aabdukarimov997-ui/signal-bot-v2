@@ -64,6 +64,12 @@ def test_auth_valid_signature():
     assert user.first_name == "Ali"
 
 
+def test_auth_ignores_telegram_signature_field():
+    raw = signed_data(timestamp=1000) + "&signature=Ed25519ExampleSignature"
+    user = validate_init_data(raw, settings.BOT_TOKEN, now=1010)
+    assert user.id == 23456
+
+
 @pytest.mark.parametrize(
     "raw,now",
     [

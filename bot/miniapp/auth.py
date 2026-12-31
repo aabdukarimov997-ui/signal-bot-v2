@@ -17,6 +17,9 @@ def validate_init_data(raw: str, token: str, *, now: float | None = None, max_ag
     if len(data) != len(pairs):
         raise ValueError("Takrorlangan maydon.")
     signature = data.pop("hash", "")
+    # Telegram Web adds a separate Ed25519 `signature` field. Per Telegram docs it
+    # must NOT be part of the HMAC data-check-string.
+    data.pop("signature", None)
     check = "\n".join(f"{key}={value}" for key, value in sorted(data.items()))
     secret = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
     expected = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
