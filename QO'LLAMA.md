@@ -35,8 +35,8 @@ nano .env
 
 ```env
 # ── Bot ──
-BOT_TOKEN=8578002085:AAGXiYliV972bPc8S0QToZ_u-YdmVYp3X9Q
-BOT_USERNAME=Udkjdbdbb_bot
+BOT_TOKEN=1234567890:AAExampleSampleTokenReplaceMeXXXXXXX
+BOT_USERNAME=example_bot
 
 # ── Database ──
 DB_TYPE=postgresql
@@ -44,19 +44,19 @@ DB_HOST=localhost
 DB_PORT=5432
 DB_NAME=signal_bot_v2
 DB_USER=postgres
-DB_PASSWORD=3329090a
+DB_PASSWORD=your_db_password
 
 # ── Admin ──
-ADMIN_IDS=[6194170580]
-ADMIN_LINK=@treder7090
+ADMIN_IDS=[123456789]
+ADMIN_LINK=@example_admin
 
 # ── Signal Kanal ──
-PRIVATE_CHANNEL_ID=-1002271613164
+PRIVATE_CHANNEL_ID=-1000000000000
 FREE_CHANNEL_LINK=https://t.me/Mexc_Kucoin_Bitget
 
 # ── Karta To'lov ──
-CARD_NUMBER=8600 2113 9408 0402
-CARD_HOLDER=FALONCHAYEV FALONCHA
+CARD_NUMBER=0000 0000 0000 0000
+CARD_HOLDER=KARTA EGASI
 
 # ── Ijtimoiy Tarmoqlar ──
 SOCIAL_INSTAGRAM=
@@ -98,7 +98,7 @@ INFO:aiogram.dispatcher:Start polling
 **⚠️ BU QADAM MAJBURIY — aks holda invite link yaratilmaydi!**
 
 1. Private signal kanalingizga kirish → Settings → Administrators
-2. Botni (@Udkjdbdbb_bot) qo'shing → **Admin** huquqi bering
+2. Botni (@example_bot) qo'shing → **Admin** huquqi bering
 3. Quyidagi huquqlarni yoqing:
    - ✅ Invite links (invite link yaratish)
    - ✅ Ban users (obuna tugaganda kick qilish)
@@ -113,11 +113,11 @@ Wizard 16 qadamda barcha sozlamalarni so'raydi:
 | # | Sozlash | Misol | Majburiy? |
 |---|---------|-------|-----------|
 | 1/16 | Loyiha nomi | `Alpha Signal Pro` | ✅ |
-| 2/16 | Admin username | `@treder7090` | ✅ |
-| 3/16 | Support username | `@treder7090` | ✅ |
-| 4/16 | Private kanal ID | `-1002271613164` | ✅ |
-| 5/16 | Karta raqami | `8600 2113 9408 0402` | ❌ (skip → Stars only) |
-| 6/16 | Karta egasi | `FALONCHAYEV FALONCHA` | ❌ (skip → karta yo'q) |
+| 2/16 | Admin username | `@example_admin` | ✅ |
+| 3/16 | Support username | `@example_admin` | ✅ |
+| 4/16 | Private kanal ID | `-1000000000000` | ✅ |
+| 5/16 | Karta raqami | `0000 0000 0000 0000` | ❌ (skip → Stars only) |
+| 6/16 | Karta egasi | `KARTA EGASI` | ❌ (skip → karta yo'q) |
 | 7/16 | 1 oy narx ($) | `25` | ✅ |
 | 8/16 | 3 oy narx ($) | `50` | ✅ |
 | 9/16 | 6 oy narx ($) | `100` | ✅ |
@@ -284,9 +284,9 @@ Har bir linkni tahrirlash:
 ⚙️ Sozlamalar
 
 Loyiha nomi: Alpha Signal Pro
-Admin username: @treder7090
+Admin username: @example_admin
 ...
-admin_ids: [6194170580]
+admin_ids: [123456789]
 
 ┌─────────────────────────────────────┐
 │ 📝 Sozlamalarni tahrirlash          │
@@ -308,7 +308,7 @@ Barcha sozlamalarni JSON formatda chiqarish:
 ```json
 {
   "project_name": "Alpha Signal Pro",
-  "private_channel_id": "-1002271613164",
+  "private_channel_id": "-1000000000000",
   "stars_1_month": "1250",
   ...
 }
@@ -362,16 +362,16 @@ python -m bot.main
 |-----|--------|-------|
 | `project_name` | Loyiha nomi | `Alpha Signal Pro` |
 | `logo_url` | Logo URL | `https://...` |
-| `admin_username` | Admin username | `@treder7090` |
-| `support_username` | Support username | `@treder7090` |
-| `private_channel_id` | Private kanal ID | `-1002271613164` |
+| `admin_username` | Admin username | `@example_admin` |
+| `support_username` | Support username | `@example_admin` |
+| `private_channel_id` | Private kanal ID | `-1000000000000` |
 | `free_channel_url` | Bepul kanal URL | `https://t.me/free` |
 | `instagram_url` | Instagram URL | `https://instagram.com/...` |
 | `twitter_url` | Twitter URL | `https://x.com/...` |
 | `youtube_url` | YouTube URL | `https://youtube.com/...` |
 | `website_url` | Website URL | `https://example.com` |
-| `card_number` | Karta raqami | `8600 2113 9408 0402` |
-| `card_owner` | Karta egasi | `FALONCHAYEV FALONCHA` |
+| `card_number` | Karta raqami | `0000 0000 0000 0000` |
+| `card_owner` | Karta egasi | `KARTA EGASI` |
 | `stars_1_month` | 1 oy Stars narxi | `1250` |
 | `stars_3_month` | 3 oy Stars narxi | `2500` |
 | `stars_6_month` | 6 oy Stars narxi | `5000` |
@@ -379,7 +379,7 @@ python -m bot.main
 | `price_3_month` | 3 oy USD narxi | `50` |
 | `price_6_month` | 6 oy USD narxi | `100` |
 | `welcome_message` | Welcome message | `👋 Xush kelibsiz!` |
-| `admin_ids` | Admin Telegram IDs | `[6194170580]` |
+| `admin_ids` | Admin Telegram IDs | `[123456789]` |
 | `setup_completed` | Setup holati | `true` / `false` |
 
 ### DB → Env Fallback Pattern
@@ -489,7 +489,7 @@ User → 💳 Karta tugma
 ### BigInteger muhim!
 
 Telegram ID lar **2,147,483,647** (PostgreSQL int32 max) dan katta bo'lishi mumkin.
-Masalan: `6194170580` → int32 overflow → **DataError**.
+Masalan: `123456789` → int32 overflow → **DataError**.
 
 **Yechim:** `telegram_id` va `reviewed_by` uchun `BigInteger` ishlatiladi.
 
