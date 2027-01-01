@@ -114,18 +114,27 @@ async def start_handler(message: Message, command: CommandObject, user: User, bo
             return
 
     # Handle referral
-    if command.args and command.args.isdigit():
-        referrer_tg_id = int(command.args)
-        if referrer_tg_id != user.telegram_id:
-            # Find referrer by telegram_id, not referral_code
-            referrer = await get_user_by_telegram_id(referrer_tg_id)
-            if referrer and not user.referred_by:
-                user.referred_by = f"ref_{referrer_tg_id}"
-                from bot.services.referral_service import add_referral_bonus
-                from bot.services.user_service import add_referral_bonus_days
+    if command.args:
+        referrer = None
+        if command.args.isdigit():
+            # Eski havolalar: ?start=<telegram_id>
+            referrer_tg_id = int(command.args)
+            if referrer_tg_id != user.telegram_id:
+                referrer = await get_user_by_telegram_id(referrer_tg_id)
+        else:
+            # Yangi havolalar: ?start=<5 belgili kod>
+            from bot.services.referral_service import get_referrer_by_code
 
-                await add_referral_bonus(referrer.id, user.id, "signal_days", 3)
-                await add_referral_bonus_days(referrer.id, 3)
+            referrer = await get_referrer_by_code(command.args)
+            if referrer and referrer.telegram_id == user.telegram_id:
+                referrer = None
+        if referrer and not user.referred_by:
+            user.referred_by = f"ref_{referrer.telegram_id}"
+            from bot.services.referral_service import add_referral_bonus
+            from bot.services.user_service import add_referral_bonus_days
+
+            await add_referral_bonus(referrer.id, user.id, "signal_days", 3)
+            await add_referral_bonus_days(referrer.id, 3)
 
     # Get welcome message and video from DB settings
     welcome_msg = await get_setting("welcome_message")

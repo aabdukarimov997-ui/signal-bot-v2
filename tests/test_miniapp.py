@@ -298,7 +298,10 @@ async def test_bootstrap_real_tariff_and_user_data(miniapp_client, sample_tariff
     assert payload["tariffs"][0]["id"] == sample_tariff.id
     assert payload["tariffs"][0]["price"] == 25
     assert payload["payments"] == []
-    assert payload["referralLink"] == "https://t.me/test_bot?start=23456"
+    referral_code = payload["referralLink"].split("?start=")[1]
+    assert payload["referralLink"] == f"https://t.me/test_bot?start={referral_code}"
+    assert "23456" not in payload["referralLink"]
+    assert len(referral_code) == 5
 
 
 async def test_bridge_callback_fsm_and_no_cross_chat_leak(miniapp_client):

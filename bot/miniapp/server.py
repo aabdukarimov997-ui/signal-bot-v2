@@ -56,7 +56,7 @@ from bot.models.payment import Payment
 from bot.services.interface_service import interface_mode
 from bot.services.pricing_service import build_price
 from bot.services.quiz_service import is_quiz_enabled
-from bot.services.referral_service import get_referral_count
+from bot.services.referral_service import get_referral_count, get_referral_link
 from bot.services.settings_service import get_admin_ids, get_setting
 from bot.services.subscription_service import get_all_tariffs
 from bot.services.user_service import get_or_create_user
@@ -552,7 +552,7 @@ class MiniApp:
                 "subscriptions": subscriptions,
                 "payments": payments,
                 "referrals": await get_referral_count(user.id),
-                "referralLink": f"https://t.me/{me.username}?start={tg_user.id}",
+                "referralLink": await get_referral_link(me.username, tg_user.id),
                 "botUrl": f"https://t.me/{me.username}",
                 "quiz": await is_quiz_enabled(),
                 "mode": await interface_mode(),

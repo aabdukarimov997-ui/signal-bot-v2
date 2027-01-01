@@ -1,3 +1,4 @@
+import secrets
 from datetime import UTC
 
 from sqlalchemy import func, select
@@ -6,13 +7,44 @@ from bot.database.session import get_session
 from bot.models.referral_stat import ReferralStat
 from bot.models.user import User
 
+# Shartli belgilarsiz alifbo: 0/O va 1/I chalkashmaydi.
+CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+CODE_LENGTH = 5
+
+
+def _new_code() -> str:
+    return "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
+
+
+async def ensure_referral_code(telegram_id: int) -> str:
+    """Foydalanuvchiga 5 belgili shaxsiy referal kod ajratadi (eski ref_ kodni almashtiradi)."""
+    async with get_session() as session:
+        result = await session.execute(select(User).where(User.telegram_id == telegram_id))
+        user = result.scalar_one_or_none()
+        if user is None:
+            raise ValueError(f"User {telegram_id} not found")
+        code = user.referral_code
+        if code and len(code) == CODE_LENGTH and code.isalnum() and not code.startswith("ref_"):
+            return code
+        for _ in range(20):
+            candidate = _new_code()
+            exists = await session.execute(select(User.id).where(User.referral_code == candidate))
+            if exists.scalar_one_or_none() is None:
+                user.referral_code = candidate
+                return candidate
+        raise RuntimeError("Referal kod yaratib bo'lmadi")
+
 
 async def get_referral_link(bot_username: str, telegram_id: int) -> str:
-    return f"https://t.me/{bot_username}?start={telegram_id}"
+    code = await ensure_referral_code(telegram_id)
+    return f"https://t.me/{bot_username}?start={code}"
 
 
 async def get_referrer_by_code(code: str) -> User | None:
     """Referral kod bo'yicha referrer (chaqiruvchi) foydalanuvchini topadi."""
+    code = code.strip()
+    if not code.startswith("ref_"):
+        code = code.upper()
     async with get_session() as session:
         result = await session.execute(select(User).where(User.referral_code == code))
         return result.scalar_one_or_none()

@@ -7,12 +7,17 @@ from bot.models.user import User
 
 @pytest.mark.asyncio
 async def test_referral_link_generation():
-    from bot.services.referral_service import get_referral_link
+    from bot.services.referral_service import CODE_LENGTH, ensure_referral_code, get_referral_link
+    from bot.services.user_service import get_or_create_user
 
+    await get_or_create_user(12345, "Referrer")
     link = await get_referral_link("test_bot", 12345)
-    assert "test_bot" in link
-    assert "12345" in link
-    assert link.startswith("https://t.me/")
+    code = link.split("?start=")[1]
+    assert link.startswith("https://t.me/test_bot?start=")
+    assert "12345" not in link
+    assert len(code) == CODE_LENGTH
+    assert code.isalnum() and code.upper() == code
+    assert await ensure_referral_code(12345) == code
 
 
 @pytest.mark.asyncio
