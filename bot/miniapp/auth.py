@@ -35,7 +35,15 @@ def validate_init_data(raw: str, token: str, *, now: float | None = None, max_ag
     age = (time.time() if now is None else now) - timestamp
     if age < -30 or age > max_age:
         raise ValueError("Seans tugadi. Mini App'ni qayta oching.")
-    user = User.model_validate(json.loads(data.get("user", "{}")))
+    try:
+        raw_user = json.loads(data.get("user", "{}"))
+    except json.JSONDecodeError:
+        raise ValueError("Foydalanuvchi noto'g'ri.") from None
+    if not isinstance(raw_user, dict):
+        raise ValueError("Foydalanuvchi noto'g'ri.")
+    # Telegram Web initData user objects omit `is_bot`; aiogram's User model requires it.
+    raw_user.setdefault("is_bot", False)
+    user = User.model_validate(raw_user)
     if user.is_bot or user.id <= 0:
         raise ValueError("Foydalanuvchi noto'g'ri.")
     return user

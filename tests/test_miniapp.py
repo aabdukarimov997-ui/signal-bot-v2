@@ -70,6 +70,42 @@ def test_auth_accepts_telegram_signature_inside_hash():
     assert user.id == 23456
 
 
+def test_auth_accepts_telegram_web_user_without_is_bot():
+    # Telegram Web initData user JSON has no is_bot field.
+    payload = {
+        "auth_date": "1000",
+        "query_id": "test-query",
+        "signature": "Ed25519ExampleSignature",
+        "user": json.dumps(
+            {
+                "id": 23456,
+                "first_name": "Ali",
+                "last_name": "Valiyev",
+                "username": "ali",
+                "language_code": "uz",
+                "is_premium": True,
+                "allows_write_to_pm": True,
+                "photo_url": "https://t.me/i/userpic/320/ali.jpg",
+            },
+            separators=(",", ":"),
+        ),
+    }
+    check = "\n".join(f"{k}={v}" for k, v in sorted(payload.items()))
+    secret = hmac.new(b"WebAppData", settings.BOT_TOKEN.encode(), hashlib.sha256).digest()
+    payload["hash"] = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
+    user = validate_init_data(urlencode(payload), settings.BOT_TOKEN, now=1010)
+    assert user.id == 23456
+    assert user.is_bot is False
+    assert user.full_name == "Ali Valiyev"
+
+
+def test_auth_ignores_legacy_signature_outside_hash():
+    raw = signed_data(timestamp=1000) + "&signature=Ed25519ExampleSignature"
+    user = validate_init_data(raw, settings.BOT_TOKEN, now=1010)
+    assert user.id == 23456
+
+
+
 def test_auth_ignores_legacy_signature_outside_hash():
     raw = signed_data(timestamp=1000) + "&signature=Ed25519ExampleSignature"
     user = validate_init_data(raw, settings.BOT_TOKEN, now=1010)

@@ -301,7 +301,8 @@ class MiniApp:
             raise web.HTTPServiceUnavailable(text="Bot ishga tushmagan.")
         try:
             tg_user = validate_init_data(request.headers.get("X-Telegram-Init-Data", ""), settings.BOT_TOKEN)
-        except (ValueError, TypeError, ValidationError):
+        except (ValueError, TypeError, ValidationError) as exc:
+            logger.warning("Mini App auth failed: %s", str(exc).splitlines()[0][:160])
             raise web.HTTPUnauthorized(text="Telegram orqali qayta oching.") from None
         user = await get_or_create_user(tg_user.id, tg_user.full_name, tg_user.username)
         if user.is_banned:
