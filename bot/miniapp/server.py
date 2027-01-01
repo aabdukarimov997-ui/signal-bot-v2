@@ -8,10 +8,14 @@ callback injection (especially admin/payment callbacks) is not accepted.
 
 import asyncio
 import contextlib
+import hashlib
+import hmac
 import logging
 import os
 import secrets
 import time
+from io import BytesIO
+from urllib.parse import urlencode
 from collections import OrderedDict
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -73,6 +77,7 @@ class Conversation:
     pending: list = field(default_factory=list)
     admin: bool = False
     next_id: int = 1_000_000
+    media: dict = field(default_factory=dict)
 
 
 current: ContextVar[Conversation | None] = ContextVar("miniapp_conversation", default=None)
@@ -82,13 +87,73 @@ bypass: ContextVar[bool] = ContextVar("miniapp_bypass", default=False)
 # only while the user recently had the Mini App open.
 INBOX_WINDOW = 300.0
 MEDIA_METHODS = (SendPhoto, SendVideo, SendDocument, SendAnimation)
+MEDIA_CACHE_BYTES = 48 * 1024 * 1024
+CONTENT_TYPES = {
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "png": "image/png",
+    "webp": "image/webp",
+    "gif": "image/gif",
+    "mp4": "video/mp4",
+    "m4v": "video/mp4",
+    "mov": "video/quicktime",
+    "webm": "video/webm",
+}
 
 
 def is_invoice_url(url: str) -> bool:
     return url.startswith(("https://t.me/$", "https://t.me/invoice/"))
 
 
-def serialize_message(message: Message, text: str | None = None) -> dict:
+def _media_signature(file_id: str) -> str:
+    key = hmac.new(settings.BOT_TOKEN.encode(), b"miniapp-media", hashlib.sha256).digest()
+    return hmac.new(key, file_id.encode(), hashlib.sha256).hexdigest()
+
+
+def media_url(media: dict) -> str:
+    query = urlencode({"file_id": media["file_id"], "sig": _media_signature(media["file_id"])})
+    return f"/miniapp/api/media?{query}"
+
+
+def _sniff_content_type(content: bytes) -> str:
+    if content.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if content.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if content.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if content[:4] == b"RIFF" and content[8:12] == b"WEBP":
+        return "image/webp"
+    if content[4:8] == b"ftyp":
+        return "video/mp4"
+    if content.startswith(b"\x1aE\xdf\xa3"):
+        return "video/webm"
+    return "application/octet-stream"
+
+
+def _method_media(method) -> dict | None:
+    if isinstance(method, SendPhoto):
+        photo = method.photo
+        if isinstance(photo, str):
+            file_id = photo
+        elif isinstance(photo, (list, tuple)) and photo:
+            file_id = getattr(photo[-1], "file_id", None)
+        else:
+            file_id = getattr(photo, "file_id", None)
+        return {"type": "photo", "file_id": file_id} if isinstance(file_id, str) and file_id else None
+    for cls, attr, kind in (
+        (SendVideo, "video", "video"),
+        (SendAnimation, "animation", "video"),
+        (SendDocument, "document", "document"),
+    ):
+        if isinstance(method, cls):
+            media = getattr(method, attr, None)
+            file_id = getattr(media, "file_id", media if isinstance(media, str) else None)
+            return {"type": kind, "file_id": file_id} if isinstance(file_id, str) and file_id else None
+    return None
+
+
+def serialize_message(message: Message, text: str | None = None, media: dict | None = None) -> dict:
     rows = []
     markup = message.reply_markup
     inline = getattr(markup, "inline_keyboard", None) or []
@@ -115,7 +180,7 @@ def serialize_message(message: Message, text: str | None = None) -> dict:
         "buttons": rows,
         "media": bool(message.photo or message.video or message.document or message.animation),
         "invoice": bool(message.invoice),
-    }
+    } | ({"media": {"type": media["type"], "url": media_url(media)}} if media else {})
 
 
 def _target_chat_id(method) -> int | None:
@@ -146,13 +211,20 @@ def _synthetic_message(
 
 
 def _remember(
-    conversation: Conversation, message: Message, *, background: bool = False, text: str | None = None
+    conversation: Conversation,
+    message: Message,
+    *,
+    background: bool = False,
+    text: str | None = None,
+    media: dict | None = None,
 ) -> None:
     conversation.messages[message.message_id] = (message, conversation.admin)
     conversation.messages.move_to_end(message.message_id)
     while len(conversation.messages) > 60:
         conversation.messages.popitem(last=False)
-    card = serialize_message(message, text)
+    if media:
+        conversation.media[message.message_id] = media
+    card = serialize_message(message, text, media or conversation.media.get(message.message_id))
     if background:
         conversation.pending.append(card)
         while len(conversation.pending) > 50:
@@ -220,6 +292,8 @@ async def mirror_requests(conversations: OrderedDict, make_request, bot: Bot, me
     elif isinstance(method, MEDIA_METHODS):
         raw_text = _media_text(method)
         message = _synthetic_message(conversation, chat_id, text=raw_text, reply_markup=method.reply_markup)
+        _remember(conversation, message, background=background, text=raw_text, media=_method_media(method))
+        return message
     elif isinstance(method, SendInvoice):
         return await _invoice_message(bot, conversation, method, chat_id, background)
     elif isinstance(method, EditMessageText):
@@ -252,6 +326,7 @@ async def mirror_requests(conversations: OrderedDict, make_request, bot: Bot, me
         )
     elif isinstance(method, DeleteMessage):
         conversation.messages.pop(method.message_id, None)
+        conversation.media.pop(method.message_id, None)
         conversation.cards = [card for card in conversation.cards if card["id"] != method.message_id]
         return True
     elif method.__api_method__.startswith("Send"):
@@ -290,6 +365,7 @@ class MiniApp:
         self.bot = bot
         self.dispatcher = dispatcher
         self.conversations: OrderedDict[int, Conversation] = OrderedDict()
+        self.media_cache: OrderedDict[str, tuple[bytes, str]] = OrderedDict()
         if bot:
             bot.session.middleware(self._mirror)
 
@@ -341,6 +417,57 @@ class MiniApp:
             },
             headers={"Cache-Control": "no-store"},
         )
+
+    async def media(self, request):
+        file_id = request.query.get("file_id", "").strip()
+        sig = request.query.get("sig", "")
+        if not file_id or not hmac.compare_digest(sig, _media_signature(file_id)):
+            raise web.HTTPForbidden(text="Media havolasi noto'g'ri.")
+        if self.bot is None:
+            raise web.HTTPServiceUnavailable(text="Bot ishga tushmagan.")
+        cached = self.media_cache.get(file_id)
+        if cached is not None:
+            self.media_cache.move_to_end(file_id)
+            content, content_type = cached
+        else:
+            try:
+                tg_file = await self.bot.get_file(file_id)
+                buffer = BytesIO()
+                await self.bot.download_file(tg_file.file_path, destination=buffer)
+                content = buffer.getvalue()
+            except Exception as exc:
+                logger.warning("Mini App media fetch failed: %s", str(exc).splitlines()[0][:160])
+                raise web.HTTPNotFound(text="Faylni yuklab bo'lmadi.") from None
+            ext = (tg_file.file_path or "").rsplit(".", 1)[-1].lower()
+            content_type = CONTENT_TYPES.get(ext) or _sniff_content_type(content)
+            if len(content) <= MEDIA_CACHE_BYTES:
+                self.media_cache[file_id] = (content, content_type)
+                while sum(len(item[0]) for item in self.media_cache.values()) > MEDIA_CACHE_BYTES:
+                    self.media_cache.popitem(last=False)
+        total = len(content)
+        start, end, status = 0, total - 1, 200
+        range_header = request.headers.get("Range", "")
+        if range_header.startswith("bytes=") and total:
+            first, _, last = range_header[6:].split(",", 1)[0].partition("-")
+            try:
+                if first:
+                    start = int(first)
+                    end = min(int(last), total - 1) if last else total - 1
+                elif last:
+                    start = max(0, total - int(last))
+                if start > end or start >= total:
+                    raise ValueError
+            except ValueError:
+                raise web.HTTPRequestRangeNotSatisfiable(headers={"Content-Range": f"bytes */{total}"}) from None
+            status = 206
+        headers = {
+            "Accept-Ranges": "bytes",
+            "Content-Type": content_type,
+            "Cache-Control": "private, max-age=3600",
+        }
+        if status == 206:
+            headers["Content-Range"] = f"bytes {start}-{end}/{total}"
+        return web.Response(status=status, body=content[start : end + 1], headers=headers)
 
     async def inbox(self, request):
         tg_user, user, admin = await self.authenticate(request)
@@ -569,4 +696,5 @@ def install(app: web.Application, bot: Bot | None = None, dispatcher: Dispatcher
     app.router.add_post("/miniapp/api/upload", adapter.upload)
     app.router.add_post("/miniapp/api/inbox", adapter.inbox)
     app.router.add_get("/miniapp/api/inbox", adapter.inbox)
+    app.router.add_get("/miniapp/api/media", adapter.media)
     app.router.add_static("/miniapp/assets/", STATIC, show_index=False)

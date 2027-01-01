@@ -194,6 +194,11 @@ async def miniapp_client():
         await query.message.edit_text("Enter promo or upload receipt")
         await query.answer("Ready")
 
+    @router.message(F.text == "media")
+    async def media_message(message: Message):
+        await bot.send_photo(message.chat.id, "photo-file-id", caption="Chart")
+        await bot.send_video(message.chat.id, "video-file-id", caption="Video")
+
     @router.message(F.photo)
     async def receipt(message: Message, state: FSMContext):
         assert await state.get_state() == "test:input"
@@ -213,6 +218,7 @@ async def miniapp_client():
     app.router.add_get("/miniapp/api/bootstrap", adapter.bootstrap)
     app.router.add_post("/miniapp/api/action", adapter.action)
     app.router.add_post("/miniapp/api/upload", adapter.upload)
+    app.router.add_get("/miniapp/api/media", adapter.media)
     await set_setting("interface_mode", "miniapp")
     async with TestClient(TestServer(app)) as client:
         yield client, adapter, session
@@ -235,6 +241,51 @@ async def test_http_auth_ban_and_mode(miniapp_client):
     await ban_user(23456)
     response = await client.post("/miniapp/api/action", headers=headers(), json={"text": "menu"})
     assert response.status == 403
+
+
+async def test_media_cards_include_photo_and_video_urls(miniapp_client):
+    client, adapter, session = miniapp_client
+    response = await client.post("/miniapp/api/action", headers=headers(), json={"text": "media"})
+    assert response.status == 200
+    cards = (await response.json())["cards"]
+    assert [card["media"]["type"] for card in cards] == ["photo", "video"]
+    assert cards[0]["text"] == "Chart"
+    assert cards[0]["media"]["url"].startswith("/miniapp/api/media?")
+    # The media proxy serves the file only with a server signature.
+    assert (await client.get("/miniapp/api/media?file_id=photo-file-id&sig=bad")).status == 403
+
+
+async def test_media_proxy_signature_and_range():
+    from types import SimpleNamespace
+
+    from bot.miniapp.server import MiniApp, errors as media_errors, media_url
+
+    class FakeBot:
+        async def get_file(self, file_id):
+            assert file_id == "photo-file-id"
+            return SimpleNamespace(file_path="photos/file.jpg", file_size=10)
+
+        async def download_file(self, file_path, destination):
+            destination.write(b"0123456789")
+
+    adapter = MiniApp(None, None)
+    adapter.bot = FakeBot()
+    app = web.Application(middlewares=[media_errors])
+    app.router.add_get("/miniapp/api/media", adapter.media)
+    url = media_url({"type": "photo", "file_id": "photo-file-id"})
+    async with TestClient(TestServer(app)) as client:
+        response = await client.get(url)
+        assert response.status == 200
+        assert response.headers["Content-Type"] == "image/jpeg"
+        assert await response.read() == b"0123456789"
+        response = await client.get(url, headers={"Range": "bytes=2-5"})
+        assert response.status == 206
+        assert response.headers["Content-Range"] == "bytes 2-5/10"
+        assert await response.read() == b"2345"
+        response = await client.get("/miniapp/api/media?file_id=photo-file-id&sig=bad")
+        assert response.status == 403
+        response = await client.get("/miniapp/api/media?file_id=other-file&sig=" + url.split("sig=")[1])
+        assert response.status == 403
 
 
 async def test_bootstrap_real_tariff_and_user_data(miniapp_client, sample_tariff):
