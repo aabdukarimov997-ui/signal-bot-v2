@@ -9,7 +9,14 @@ import time
 from aiogram import Bot, F, Router
 from aiogram.filters import Command, CommandObject
 from aiogram.fsm.context import FSMContext
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, LabeledPrice, Message, WebAppInfo
+from aiogram.types import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    LabeledPrice,
+    Message,
+    ReplyKeyboardRemove,
+    WebAppInfo,
+)
 
 from bot.config import settings
 from bot.models.user import User
@@ -19,7 +26,7 @@ from bot.services.quiz_service import is_quiz_enabled
 from bot.services.settings_service import get_admin_ids, get_enabled_payment_methods, get_setting, is_setup_completed
 from bot.services.subscription_service import get_tariff_by_id
 from bot.services.user_service import get_user_by_telegram_id, update_user_activity
-from bot.utils.keyboards import main_menu_kb, payment_method_kb
+from bot.utils.keyboards import payment_method_kb
 from bot.utils.texts import PAYMENT_METHOD_TEXT, START_TEXT
 
 start_router = Router()
@@ -67,6 +74,9 @@ async def _handle_admin_login(message: Message, user: User) -> None:
 
 
 async def _send_welcome(bot: Bot, chat_id: int, text: str, reply_markup, video_file_id: str | None) -> None:
+    # Telegram eski reply-klaviaturani reply_markup=None bilan o'chirmaydi.
+    if reply_markup is None:
+        reply_markup = ReplyKeyboardRemove()
     if video_file_id:
         try:
             await bot.send_video(chat_id=chat_id, video=video_file_id, caption=text, reply_markup=reply_markup)
@@ -233,10 +243,8 @@ async def _handle_pay_card(message: Message, user: User, bot: Bot, tariff_id: st
 async def classic_menu_handler(message: Message, user: User, state: FSMContext) -> None:
     await state.clear()
     await message.answer(
-        "📱 Oldingi menyu. Mini App uchun /start bosing.",
-        reply_markup=main_menu_kb(
-            is_admin=user.telegram_id in await get_admin_ids(), quiz_enabled=await is_quiz_enabled()
-        ),
+        "Mini App uchun /miniapp buyrug'ini yuboring.",
+        reply_markup=ReplyKeyboardRemove(),
     )
 
 

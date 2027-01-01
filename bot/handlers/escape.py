@@ -17,7 +17,7 @@ import contextlib
 from aiogram import Bot, F, Router
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, Message, ReplyKeyboardRemove
 
 from bot.services.interface_service import user_menu
 from bot.services.quiz_service import is_quiz_enabled
@@ -43,6 +43,8 @@ async def send_main_menu(bot: Bot, chat_id: int, user) -> None:
 
     is_admin = user is not None and user.telegram_id in await get_admin_ids()
     reply_markup = await user_menu(is_admin=is_admin, quiz_enabled=await is_quiz_enabled())
+    if reply_markup is None:
+        reply_markup = ReplyKeyboardRemove()
 
     if welcome_video:
         try:
