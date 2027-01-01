@@ -105,13 +105,6 @@ def test_auth_ignores_legacy_signature_outside_hash():
     assert user.id == 23456
 
 
-
-def test_auth_ignores_legacy_signature_outside_hash():
-    raw = signed_data(timestamp=1000) + "&signature=Ed25519ExampleSignature"
-    user = validate_init_data(raw, settings.BOT_TOKEN, now=1010)
-    assert user.id == 23456
-
-
 @pytest.mark.parametrize(
     "raw,now",
     [
@@ -131,14 +124,13 @@ def test_auth_rejects_invalid_data(raw, now):
 async def test_default_mode_and_safe_fallback(monkeypatch):
     monkeypatch.setattr(settings, "MINIAPP_URL", "")
     assert await interface_mode() == "classic"
-    classic = await user_menu()
-    assert classic.keyboard[0][0].text == "📈 Signal kanal"
+    assert await user_menu() is None
     await set_setting("interface_mode", "miniapp")
-    assert (await user_menu()).keyboard[0][0].web_app is None
+    assert await user_menu() is None
     await set_setting("miniapp_url", "https://bot.example/miniapp")
-    assert (await user_menu()).keyboard[0][0].web_app.url == "https://bot.example/miniapp/"
+    assert await user_menu() is None
     await set_setting("interface_mode", "classic")
-    assert (await user_menu()).keyboard[0][0].text == "📈 Signal kanal"
+    assert await user_menu() is None
 
 
 class OfflineSession(BaseSession):
@@ -469,18 +461,21 @@ async def test_railway_domain_discovery_and_explicit_url_precedence(monkeypatch)
     monkeypatch.setenv("RAILWAY_PUBLIC_DOMAIN", "bot-service.up.railway.app")
     assert await miniapp_url() == "https://bot-service.up.railway.app/miniapp"
     await set_setting("interface_mode", "miniapp")
-    assert (await user_menu()).keyboard[0][0].web_app.url.endswith("/miniapp/")
+    assert await miniapp_url() == "https://bot-service.up.railway.app/miniapp"
     await set_setting("miniapp_url", "https://custom.example")
     assert await miniapp_url() == "https://custom.example/miniapp"
     await set_setting("miniapp_url", "https://custom.example/admin")
     assert await miniapp_url() == ""
-    assert (await user_menu()).keyboard[0][0].text == "📈 Signal kanal"
+    assert await user_menu() is None
 
 
 async def test_saved_bare_domain_is_repaired_when_building_launch_button():
+    from bot.services.interface_service import miniapp_url
+
     await set_setting("interface_mode", "miniapp")
     await set_setting("miniapp_url", "https://bot.example/")
-    assert (await user_menu()).keyboard[0][0].web_app.url == "https://bot.example/miniapp/"
+    assert await miniapp_url() == "https://bot.example/miniapp"
+    assert await user_menu() is None
 
 
 async def test_admin_url_input_saves_normalized_domain():

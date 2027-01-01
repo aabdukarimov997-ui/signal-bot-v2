@@ -16,6 +16,22 @@ class AnnouncementStates(StatesGroup):
     confirm = State()
 
 
+@announcement_router.callback_query(F.data == "admin_broadcast")
+async def broadcast_button_handler(callback: CallbackQuery, user: User, state: FSMContext) -> None:
+    if user.telegram_id not in await get_admin_ids():
+        await callback.answer("⛔ Ruxsat yo'q", show_alert=True)
+        return
+    await state.set_state(AnnouncementStates.waiting_text)
+    await callback.message.answer(
+        "📢 <b>Obunachilarga xabar yuborish</b>\n\n"
+        "Barcha foydalanuvchilarga yuboriladigan xabarni kiriting:\n\n"
+        "💡 Xabar HTML formatda bo'lishi mumkin.\n"
+        "💡 Rasm yuborish: avval rasm, keyin matn.\n\n"
+        "Bekor qilish: /cancel"
+    )
+    await callback.answer()
+
+
 @announcement_router.message(F.text == "📢 E'lon")
 async def announcement_start_handler(message: Message, user: User, state: FSMContext) -> None:
     if user.telegram_id not in await get_admin_ids():
