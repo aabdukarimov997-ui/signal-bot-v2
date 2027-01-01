@@ -201,6 +201,9 @@ def _synthetic_message(
     if message_id is None:
         conversation.next_id += 1
         message_id = conversation.next_id
+    # Message.reply_markup accepts inline keyboards only; reply keyboards never show in cards.
+    if not isinstance(reply_markup, InlineKeyboardMarkup):
+        reply_markup = None
     return Message(
         message_id=message_id,
         date=datetime.now(UTC),

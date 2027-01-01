@@ -638,3 +638,31 @@ async def test_actions_stay_inside_miniapp_and_background_replies_use_inbox(samp
         assert (await response.json())["cards"] == []
     await dp.storage.close()
     await bot.session.close()
+
+
+async def test_reply_keyboard_remove_does_not_break_miniapp_cards():
+    from aiogram.types import ReplyKeyboardRemove
+
+    session = OfflineSession()
+    bot = Bot(TOKEN, session=session)
+    dp = Dispatcher()
+    router = Router()
+
+    @router.message(F.text == "start")
+    async def start(message: Message, bot: Bot):
+        await bot.send_message(message.chat.id, "Welcome", reply_markup=ReplyKeyboardRemove())
+
+    dp.include_router(router)
+    adapter = MiniApp(bot, dp)
+    app = web.Application(middlewares=[errors])
+    app.router.add_post("/miniapp/api/action", adapter.action)
+    await set_setting("interface_mode", "miniapp")
+    async with TestClient(TestServer(app)) as client:
+        response = await client.post("/miniapp/api/action", headers=headers(), json={"text": "start"})
+        assert response.status == 200
+        payload = await response.json()
+        assert payload["cards"][0]["text"] == "Welcome"
+        assert payload["cards"][0]["buttons"] == []
+    assert [method.__api_method__ for method in session.methods if method.__api_method__ == "sendMessage"] == []
+    await dp.storage.close()
+    await bot.session.close()
