@@ -16,14 +16,20 @@ def validate_init_data(raw: str, token: str, *, now: float | None = None, max_ag
     data = dict(pairs)
     if len(data) != len(pairs):
         raise ValueError("Takrorlangan maydon.")
-    signature = data.pop("hash", "")
-    # Telegram Web adds a separate Ed25519 `signature` field. Per Telegram docs it
-    # must NOT be part of the HMAC data-check-string.
-    data.pop("signature", None)
-    check = "\n".join(f"{key}={value}" for key, value in sorted(data.items()))
+    received = data.pop("hash", "")
     secret = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
-    expected = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(expected, signature):
+
+    def digest(fields: dict) -> str:
+        check = "\n".join(f"{key}={value}" for key, value in sorted(fields.items()))
+        return hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
+
+    # Telegram keeps its Ed25519 `signature` field inside the HMAC data-check-string.
+    # Some clients omit it or leave it outside, so accept the documented form first
+    # and the legacy form without `signature` as a fallback.
+    candidates = [digest(data)]
+    if "signature" in data:
+        candidates.append(digest({key: value for key, value in data.items() if key != "signature"}))
+    if not any(hmac.compare_digest(expected, received) for expected in candidates):
         raise ValueError("Telegram imzosi noto'g'ri.")
     timestamp = int(data.get("auth_date", "0"))
     age = (time.time() if now is None else now) - timestamp

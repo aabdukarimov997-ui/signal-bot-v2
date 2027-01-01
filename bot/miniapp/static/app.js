@@ -53,7 +53,7 @@ async function api(path, options = {}) {
     }
     return await response.json();
   } catch (error) {
-    if (error.name === 'AbortError') throw new Error('Javob vaqti tugadi. Amal bajarilgan bo‘lishi mumkin — bot chatini tekshiring.');
+    if (error.name === 'AbortError') throw new Error('Javob vaqti tugadi. Amal bajarilgan bo‘lishi mumkin — sein qayta yuklang.');
     throw error;
   } finally { clearTimeout(timer); }
 }
@@ -111,20 +111,49 @@ function navigate(target) {
 }
 function renderWorkspace() {
   nav();
-  main.innerHTML = heading(sections[activeSection]?.[1] || 'Bot bilan ishlash','Mavjud botning barcha amallari — yangi interfeysda.') + demoBanner() + `<div class="workspace-head"><button class="text-btn" data-page="home">${icon('back')} Bosh sahifa</button><a class="text-btn" href="${escape(safeUrl(data.botUrl))}" target="_blank" rel="noopener noreferrer">Telegram chatida davom etish ↗</a></div><div class="conversation" id="conversation"></div><form class="composer" id="composer"><label title="Chek yoki rasm yuborish">${icon('upload')}<input type="file" id="photo" accept="image/jpeg,image/png,image/webp" aria-label="Chek yoki rasm yuborish"></label><input type="text" name="message" maxlength="4096" autocomplete="off" placeholder="Xabar yoki promo kod yozing…" aria-label="Botga xabar"><button class="btn btn-primary" type="submit">Yuborish ${icon('send')}</button></form><div class="workspace-note">Chek uchun avval tegishli «Chek yuborish» tugmasini bosing, keyin rasm tanlang. Stars to‘lovi, video va katta fayllar Telegram chatida ochiladi. Amallar bot chatida ham saqlanadi.</div>`;
+  main.innerHTML = heading(sections[activeSection]?.[1] || 'Bot bilan ishlash','Barcha bo‘limlar va to‘lovlar Mini App ichida ishlaydi.') + demoBanner() + `<div class="workspace-head"><button class="text-btn" data-page="home">${icon('back')} Bosh sahifa</button><button class="text-btn" data-refresh-conversation>${icon('refresh')} Yangilash</button></div><div class="conversation" id="conversation"></div><form class="composer" id="composer"><label title="Chek yoki rasm yuborish">${icon('upload')}<input type="file" id="photo" accept="image/jpeg,image/png,image/webp" aria-label="Chek yoki rasm yuborish"></label><input type="text" name="message" maxlength="4096" autocomplete="off" placeholder="Xabar yoki promo kod yozing…" aria-label="Botga xabar"><button class="btn btn-primary" type="submit">Yuborish ${icon('send')}</button></form><div class="workspace-note">Chek uchun avval tegishli «Chek yuborish» tugmasini bosing, keyin rasm tanlang. To‘lovlar (Telegram Stars va karta) Mini App ichida yakunlanadi. Bot chatiga xabar yuborilmaydi.</div>`;
   drawCards();
   if (tg?.BackButton) tg.BackButton.show();
 }
 function drawCards() {
   const container = document.querySelector('#conversation'); if (!container) return;
-  container.innerHTML = cards.map((card, index)=>`<article class="bot-card">${card.media || card.invoice ? `<div class="media-note">${icon(card.invoice?'star':'book')}<span>${card.invoice ? 'Stars hisob-fakturasi bot chatiga yuborildi.' : 'Rasm, video yoki fayl bot chatida mavjud.'}</span><a href="${escape(safeUrl(data.botUrl))}" target="_blank" rel="noopener noreferrer">Ochish ↗</a></div>` : ''}<div class="bot-text">${richText(card.text)}</div><div class="inline-buttons">${card.buttons.map((row,r)=>`<div class="inline-row">${row.map((b,col)=>b.callback ? `<button class="btn" data-callback="${index},${r},${col}" ${busy?'disabled':''}>${escape(b.text)}</button>` : `<a class="btn" href="${escape(safeUrl(b.native ? data.botUrl : b.url))}" target="_blank" rel="noopener noreferrer">${escape(b.text)} ↗</a>`).join('')}</div>`).join('')}</div></article>`).join('') + (busy?'<div class="busy-indicator"><span class="loader"></span> Bot javob bermoqda…</div>':'');
+  container.innerHTML = cards.map((card, index)=>`<article class="bot-card">${card.invoice ? `<div class="media-note">${icon('star')}<span>Telegram Stars hisob-fakturasi tayyor.</span></div>` : ''}<div class="bot-text">${richText(card.text)}</div><div class="inline-buttons">${card.buttons.map((row,r)=>`<div class="inline-row">${row.map((b,col)=>b.callback ? `<button class="btn" data-callback="${index},${r},${col}" ${busy?'disabled':''}>${escape(b.text)}</button>` : b.invoice ? `<button class="btn btn-primary" data-invoice="${escape(safeUrl(b.invoice))}" ${busy?'disabled':''}>${escape(b.text)} ${icon('star')}</button>` : `<a class="btn" href="${escape(safeUrl(b.native ? data.botUrl : b.url))}" target="_blank" rel="noopener noreferrer">${escape(b.text)} ↗</a>`).join('')}</div>`).join('')}</div></article>`).join('') + (busy?'<div class="busy-indicator"><span class="loader"></span> Bot javob bermoqda…</div>':'');
   document.querySelectorAll('.composer input,.composer button').forEach(el=>el.disabled=busy);
 }
 async function doAction(payload) {
   const response = await api('action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
   if (response.cards.length) cards = response.cards;
-  else if (!response.alerts.length) toast('Amal bajarildi. Zarur bo‘lsa Telegram chatini tekshiring.');
+  else if (!response.alerts.length) toast('Amal bajarildi.');
   response.alerts.forEach(toast); return response;
+}
+function payInvoice(url) {
+  if (!url) return;
+  if (tg && typeof tg.openInvoice === 'function') {
+    tg.openInvoice(url, status => {
+      if (status === 'paid') { toast('To‘lov muvaffaqiyatli! Ma’lumotlar yangilanmoqda…'); setTimeout(()=>pollInbox(true), 1200); setTimeout(()=>pollInbox(true), 4000); }
+      else if (status === 'failed') toast('To‘lov amalga oshmadi. Qayta urinib ko‘ring.');
+      else if (status === 'cancelled') toast('To‘lov bekor qilindi.');
+    });
+  } else {
+    const id = url.match(/(?:\$|invoice\/)([^/?]+)/)?.[1];
+    if (tg && typeof tg.openTelegramLink === 'function' && id) tg.openTelegramLink('https://t.me/$' + id);
+    else window.open(url, '_blank', 'noopener,noreferrer');
+  }
+}
+let inboxTimer;
+async function pollInbox(force) {
+  if (demo || !initData || busy) return;
+  try {
+    const response = await api('inbox', {method:'POST'});
+    if (response.cards && response.cards.length) {
+      const ids = new Set(cards.map(c => c.id));
+      const fresh = response.cards.filter(c => !ids.has(c.id));
+      if (!fresh.length) return;
+      cards = fresh.concat(cards).slice(0, 60);
+      if (page !== 'workspace') { page='workspace'; activeSection='account'; }
+      render(); toast('Yangi xabar keldi.');
+    }
+  } catch (error) { if (force) toast(error.message); }
 }
 async function perform(task) {
   if (busy) return;
@@ -179,6 +208,8 @@ document.addEventListener('click', async event => {
     const [i,r,c]=el.dataset.callback.split(',').map(Number);const card=cards[i],button=card?.buttons[r]?.[c];
     if (button) await perform(()=>doAction({callback:button.callback,message_id:card.id}));
   } else if (el.matches('[data-retry],#refresh')) await bootstrap();
+  else if (el.matches('[data-invoice]')) { if (busy) return toast('Oldingi amal tugashini kuting.'); payInvoice(el.dataset.invoice); }
+  else if (el.matches('[data-refresh-conversation]')) await pollInbox(true);
   else if (el.matches('[data-copy]')) {
     if (demo) return toast('Shaxsiy havola Telegram ichida ko‘rinadi.');
     try { await navigator.clipboard.writeText(data.referralLink); toast('Havola nusxalandi.'); } catch { toast('Havolani belgilab nusxalang.'); }
@@ -201,3 +232,4 @@ document.addEventListener('change',async event=>{
 });
 if(tg){tg.ready();tg.expand();tg.setHeaderColor?.('#0a100f');tg.setBackgroundColor?.('#0a100f');tg.BackButton?.onClick(()=>navigate('home'));}
 bootstrap();
+setInterval(()=>pollInbox(false), 4000);

@@ -64,7 +64,13 @@ def test_auth_valid_signature():
     assert user.first_name == "Ali"
 
 
-def test_auth_ignores_telegram_signature_field():
+def test_auth_accepts_telegram_signature_inside_hash():
+    raw = signed_data(timestamp=1000, signature="Ed25519ExampleSignature")
+    user = validate_init_data(raw, settings.BOT_TOKEN, now=1010)
+    assert user.id == 23456
+
+
+def test_auth_ignores_legacy_signature_outside_hash():
     raw = signed_data(timestamp=1000) + "&signature=Ed25519ExampleSignature"
     user = validate_init_data(raw, settings.BOT_TOKEN, now=1010)
     assert user.id == 23456
@@ -119,6 +125,8 @@ class OfflineSession(BaseSession):
             raise AssertionError("Synthetic callback acknowledgements must not reach Telegram")
         if method.__api_method__ == "deleteMessage":
             return True
+        if method.__api_method__ == "createInvoiceLink":
+            return "https://t.me/$testInvoice"
         self.counter += 1
         values = {
             "message_id": getattr(method, "message_id", None) or self.counter,
@@ -222,6 +230,7 @@ async def test_bridge_callback_fsm_and_no_cross_chat_leak(miniapp_client):
     assert len(payload["cards"]) == 1
     card = payload["cards"][0]
     assert "Secret" not in json.dumps(payload)
+    assert "&lt;" not in card["text"]
     response = await client.post(
         "/miniapp/api/action",
         headers=headers(),
@@ -497,3 +506,53 @@ async def test_public_diagnostics_identifies_preview_without_exposing_settings(m
         assert response.headers["Cache-Control"] == "no-store"
         response = await client.get("/miniapp/api/bootstrap")
         assert response.status == 503
+
+
+async def test_actions_stay_inside_miniapp_and_background_replies_use_inbox(sample_tariff):
+    from aiogram.types import LabeledPrice
+
+    session = OfflineSession()
+    bot = Bot(TOKEN, session=session)
+    dp = Dispatcher()
+    router = Router()
+
+    @router.message(F.text == "invoice")
+    async def invoice(message: Message, bot: Bot):
+        await bot.send_invoice(
+            chat_id=message.chat.id,
+            title="VIP",
+            description="1 oy",
+            payload="signal_stars_x",
+            provider_token="",
+            currency="XTR",
+            prices=[LabeledPrice(label="VIP", amount=100)],
+        )
+        await bot.send_message(message.chat.id, "not to telegram")
+        await bot.send_photo(message.chat.id, "ignored-file-id")
+
+    dp.include_router(router)
+    adapter = MiniApp(bot, dp)
+    app = web.Application(middlewares=[errors])
+    app.router.add_post("/miniapp/api/action", adapter.action)
+    app.router.add_post("/miniapp/api/inbox", adapter.inbox)
+    await set_setting("interface_mode", "miniapp")
+    async with TestClient(TestServer(app)) as client:
+        response = await client.post("/miniapp/api/action", headers=headers(), json={"text": "invoice"})
+        assert response.status == 200
+        payload = await response.json()
+        assert payload["cards"][0]["buttons"][0][0]["invoice"] == "https://t.me/$testInvoice"
+        assert any(card["text"] == "not to telegram" for card in payload["cards"])
+        methods = [method.__api_method__ for method in session.methods]
+        assert "createInvoiceLink" in methods
+        assert "sendInvoice" not in methods
+        assert "sendMessage" not in methods
+        assert "sendPhoto" not in methods
+        before = len(session.methods)
+        await bot.send_message(23456, "Payment approved")
+        assert [method.__api_method__ for method in session.methods[before:]] == []
+        response = await client.post("/miniapp/api/inbox", headers=headers())
+        assert (await response.json())["cards"][0]["text"] == "Payment approved"
+        response = await client.post("/miniapp/api/inbox", headers=headers())
+        assert (await response.json())["cards"] == []
+    await dp.storage.close()
+    await bot.session.close()

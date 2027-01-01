@@ -56,11 +56,12 @@ Obuna, balans, bonus, to‘lov va sayt ma’lumotlari o‘zgarmaydi.
 - Botning matni va inline tugmalari Mini App ichida aks ettiriladi. Matn/promo
   kiritish hamda JPG/PNG/WEBP chek yuklash (8 MBgacha) qo‘llanadi. Avval bot oqimida
   chek yuborish tugmasini tanlash kerak. FSM polling bilan bir xil jarayonda.
-- Javoblar Telegram chatiga ham yuboriladi. **Telegram Stars native invoice**,
-  rasm/QR ko‘rish, video, hujjat va katta fayl yuborish bot chatida davom etadi;
-  Mini App buni alohida belgi va «Ochish» havolasi bilan ko‘rsatadi. Mini App ichida
-  video/document uploader yoki alohida to‘lov dvigateli yo‘q. Chatda tugallangan
-  to‘lovlar va admin tasdiqlari hisobni yangilaganda ko‘rinadi.
+- Bot chatiga xabar yuborilmaydi: Mini App ichidagi barcha amallar javoblari
+  faqat Mini App oynasida ko‘rsatiladi. **Telegram Stars** to‘lovi Mini App ichida
+  `tg.openInvoice` orqali ochiladi; to‘lovdan keyingi javoblar (obuna, kanal havolasi)
+  Mini App ichidagi inbox orqali keladi. Chek (rasm) avval serverga yuklanadi, admin
+  tasdiqi keyin hisobni yangilaydi. Boshqa foydalanuvchilarga/adminlarga tegishli
+  bildirishnomalar odatdagidek Telegram orqali yuboriladi.
 - Admin panelning barcha mavjud inline bo‘limlari adapter orqali ham ochiladi;
   yangi rejim sozlamasi bot admin panelida joylashgan, tayyor sayt adminida emas.
 

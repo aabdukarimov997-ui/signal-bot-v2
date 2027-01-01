@@ -46,3 +46,6 @@ next-env.d.ts
 
 # Local previews, browser dependencies and generated screenshots
 .cache/
+
+# Standalone Mini App repository (separate git repo, not part of this tree)
+miniapp-repo/

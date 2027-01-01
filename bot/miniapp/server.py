@@ -7,6 +7,7 @@ callback injection (especially admin/payment callbacks) is not accepted.
 """
 
 import asyncio
+import contextlib
 import logging
 import os
 import secrets
@@ -18,8 +19,28 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from aiogram import Bot, Dispatcher
-from aiogram.methods import AnswerCallbackQuery
-from aiogram.types import BufferedInputFile, CallbackQuery, Chat, Message, Update
+from aiogram.methods import (
+    AnswerCallbackQuery,
+    DeleteMessage,
+    EditMessageCaption,
+    EditMessageReplyMarkup,
+    EditMessageText,
+    SendAnimation,
+    SendDocument,
+    SendInvoice,
+    SendMessage,
+    SendPhoto,
+    SendVideo,
+)
+from aiogram.types import (
+    BufferedInputFile,
+    CallbackQuery,
+    Chat,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+    Update,
+)
 from aiohttp import web
 from pydantic import ValidationError
 from sqlalchemy import select
@@ -49,53 +70,199 @@ class Conversation:
     messages: OrderedDict = field(default_factory=OrderedDict)
     cards: list = field(default_factory=list)
     alerts: list = field(default_factory=list)
+    pending: list = field(default_factory=list)
     admin: bool = False
+    next_id: int = 1_000_000
 
 
 current: ContextVar[Conversation | None] = ContextVar("miniapp_conversation", default=None)
+# True only for trusted server-side uploads that must reach Telegram for a real file_id.
+bypass: ContextVar[bool] = ContextVar("miniapp_bypass", default=False)
+# Replies from background handlers (paid invoice, scheduler) go to the Mini App inbox
+# only while the user recently had the Mini App open.
+INBOX_WINDOW = 300.0
+MEDIA_METHODS = (SendPhoto, SendVideo, SendDocument, SendAnimation)
 
 
-def serialize_message(message: Message) -> dict:
+def is_invoice_url(url: str) -> bool:
+    return url.startswith(("https://t.me/$", "https://t.me/invoice/"))
+
+
+def serialize_message(message: Message, text: str | None = None) -> dict:
     rows = []
     markup = message.reply_markup
-    if markup:
-        for row in markup.inline_keyboard:
-            buttons = []
-            for button in row:
-                if button.callback_data:
-                    buttons.append({"text": button.text, "callback": button.callback_data})
-                elif button.url:
+    inline = getattr(markup, "inline_keyboard", None) or []
+    for row in inline:
+        buttons = []
+        for button in row:
+            if button.callback_data:
+                buttons.append({"text": button.text, "callback": button.callback_data})
+            elif button.url:
+                if is_invoice_url(button.url):
+                    buttons.append({"text": button.text, "invoice": button.url})
+                else:
                     buttons.append({"text": button.text, "url": button.url})
-                elif button.web_app:
-                    buttons.append({"text": button.text, "url": button.web_app.url})
-                elif button.pay:
-                    buttons.append({"text": "⭐ Telegram chatida to'lash", "native": True})
-            if buttons:
-                rows.append(buttons)
+            elif button.web_app:
+                buttons.append({"text": button.text, "url": button.web_app.url})
+            elif button.pay:
+                buttons.append({"text": "⭐ Telegram chatida to'lash", "native": True})
+        if buttons:
+            rows.append(buttons)
     return {
         "id": message.message_id,
-        "text": message.html_text or message.html_caption or "",
+        # Synthetic Mini App replies already carry handler HTML; Telegram API messages do not.
+        "text": text if text is not None else (message.html_text or message.html_caption or ""),
         "buttons": rows,
         "media": bool(message.photo or message.video or message.document or message.animation),
         "invoice": bool(message.invoice),
     }
 
 
-async def mirror_requests(make_request, bot: Bot, method):
+def _target_chat_id(method) -> int | None:
+    chat_id = getattr(method, "chat_id", None)
+    if isinstance(chat_id, Chat):
+        return chat_id.id
+    return chat_id if isinstance(chat_id, int) else None
+
+
+def _media_text(method) -> str:
+    caption = getattr(method, "caption", None)
+    return caption if caption else "📎 Fayl Mini App ichida ko'rsatildi."
+
+
+def _synthetic_message(
+    conversation: Conversation, chat_id: int, *, text: str, reply_markup=None, message_id: int | None = None
+) -> Message:
+    if message_id is None:
+        conversation.next_id += 1
+        message_id = conversation.next_id
+    return Message(
+        message_id=message_id,
+        date=datetime.now(UTC),
+        chat=Chat(id=chat_id, type="private"),
+        text=text,
+        reply_markup=reply_markup,
+    )
+
+
+def _remember(
+    conversation: Conversation, message: Message, *, background: bool = False, text: str | None = None
+) -> None:
+    conversation.messages[message.message_id] = (message, conversation.admin)
+    conversation.messages.move_to_end(message.message_id)
+    while len(conversation.messages) > 60:
+        conversation.messages.popitem(last=False)
+    card = serialize_message(message, text)
+    if background:
+        conversation.pending.append(card)
+        while len(conversation.pending) > 50:
+            conversation.pending.pop(0)
+        return
+    for index, existing in enumerate(conversation.cards):
+        if existing["id"] == message.message_id:
+            conversation.cards[index] = card
+            break
+    else:
+        conversation.cards.append(card)
+
+
+async def _invoice_message(bot: Bot, conversation: Conversation, method: SendInvoice, chat_id: int, background: bool):
+    try:
+        link = await bot.create_invoice_link(
+            title=method.title,
+            description=method.description or method.title,
+            payload=method.payload,
+            provider_token=method.provider_token or "",
+            currency=method.currency,
+            prices=method.prices,
+        )
+    except Exception:
+        logger.exception("Mini App: invoice link creation failed")
+        message = _synthetic_message(
+            conversation, chat_id, text="❌ To'lov havolasini yaratib bo'lmadi. Keyinroq urinib ko'ring."
+        )
+        _remember(conversation, message, background=background, text=message.text)
+        return message
+    keyboard = InlineKeyboardMarkup(
+        inline_keyboard=[[InlineKeyboardButton(text="⭐ Telegram Stars orqali to'lash", url=link)]]
+    )
+    text = f"🧾 <b>{method.title}</b>\n\n{method.description or ''}\n\nTo'lovni quyidagi tugma orqali yakunlang."
+    message = _synthetic_message(conversation, chat_id, text=text, reply_markup=keyboard)
+    _remember(conversation, message, background=background, text=text)
+    return message
+
+
+async def mirror_requests(conversations: OrderedDict, make_request, bot: Bot, method):
+    """Keep Mini App conversations off Telegram: synthesize replies instead of sending chat messages."""
+    if bypass.get():
+        return await make_request(bot, method)
     conversation = current.get()
-    # A synthetic callback has no Telegram query ID. Acknowledge locally only.
-    if conversation and isinstance(method, AnswerCallbackQuery):
+    background = conversation is None
+    chat_id = _target_chat_id(method)
+    if conversation is None and chat_id is not None:
+        active = conversations.get(chat_id)
+        if active is not None and time.monotonic() - active.touched <= INBOX_WINDOW:
+            conversation = active
+            background = True
+    if isinstance(method, AnswerCallbackQuery):
+        # A synthetic callback has no Telegram query ID. Acknowledge locally only.
+        if conversation is None:
+            return await make_request(bot, method)
         if method.text:
             conversation.alerts.append(method.text)
         return True
-    result = await make_request(bot, method)
-    if conversation and isinstance(result, Message) and result.chat.id == conversation.telegram_id:
-        conversation.messages[result.message_id] = (result, conversation.admin)
-        conversation.messages.move_to_end(result.message_id)
-        while len(conversation.messages) > 60:
-            conversation.messages.popitem(last=False)
-        conversation.cards.append(serialize_message(result))
-    return result
+    if conversation is None or chat_id != conversation.telegram_id:
+        return await make_request(bot, method)
+    raw_text = None
+    if isinstance(method, SendMessage):
+        raw_text = method.text or ""
+        message = _synthetic_message(conversation, chat_id, text=raw_text, reply_markup=method.reply_markup)
+    elif isinstance(method, MEDIA_METHODS):
+        raw_text = _media_text(method)
+        message = _synthetic_message(conversation, chat_id, text=raw_text, reply_markup=method.reply_markup)
+    elif isinstance(method, SendInvoice):
+        return await _invoice_message(bot, conversation, method, chat_id, background)
+    elif isinstance(method, EditMessageText):
+        raw_text = method.text or ""
+        message = _synthetic_message(
+            conversation,
+            chat_id,
+            text=raw_text,
+            reply_markup=method.reply_markup,
+            message_id=method.message_id,
+        )
+    elif isinstance(method, EditMessageCaption):
+        raw_text = method.caption or ""
+        message = _synthetic_message(
+            conversation,
+            chat_id,
+            text=raw_text,
+            reply_markup=method.reply_markup,
+            message_id=method.message_id,
+        )
+    elif isinstance(method, EditMessageReplyMarkup):
+        previous = conversation.messages.get(method.message_id)
+        raw_text = (previous[0].text if previous else None) or ""
+        message = _synthetic_message(
+            conversation,
+            chat_id,
+            text=raw_text,
+            reply_markup=method.reply_markup,
+            message_id=method.message_id,
+        )
+    elif isinstance(method, DeleteMessage):
+        conversation.messages.pop(method.message_id, None)
+        conversation.cards = [card for card in conversation.cards if card["id"] != method.message_id]
+        return True
+    elif method.__api_method__.startswith("Send"):
+        raw_text = "📎"
+        message = _synthetic_message(
+            conversation, chat_id, text=raw_text, reply_markup=getattr(method, "reply_markup", None)
+        )
+    else:
+        return await make_request(bot, method)
+    _remember(conversation, message, background=background, text=raw_text)
+    return message
 
 
 @web.middleware
@@ -124,7 +291,10 @@ class MiniApp:
         self.dispatcher = dispatcher
         self.conversations: OrderedDict[int, Conversation] = OrderedDict()
         if bot:
-            bot.session.middleware(mirror_requests)
+            bot.session.middleware(self._mirror)
+
+    async def _mirror(self, make_request, bot: Bot, method):
+        return await mirror_requests(self.conversations, make_request, bot, method)
 
     async def authenticate(self, request):
         if self.bot is None or self.dispatcher is None:
@@ -170,6 +340,13 @@ class MiniApp:
             },
             headers={"Cache-Control": "no-store"},
         )
+
+    async def inbox(self, request):
+        tg_user, user, admin = await self.authenticate(request)
+        conversation = self.conversation(tg_user.id)
+        cards = conversation.pending
+        conversation.pending = []
+        return web.json_response({"cards": cards})
 
     async def bootstrap(self, request):
         tg_user, user, admin = await self.authenticate(request)
@@ -347,7 +524,17 @@ class MiniApp:
                 image.verify()
             except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
                 raise web.HTTPBadRequest(text="8 MB gacha JPG, PNG yoki WEBP rasm yuboring.") from None
-            sent = await self.bot.send_photo(tg_user.id, BufferedInputFile(bytes(content), filename="receipt.jpg"))
+            # Telegram gives a real file_id only for an uploaded photo. Send it with
+            # notifications off and delete it at once, so the user's chat stays empty.
+            token = bypass.set(True)
+            try:
+                sent = await self.bot.send_photo(
+                    tg_user.id, BufferedInputFile(bytes(content), filename="receipt.jpg"), disable_notification=True
+                )
+                with contextlib.suppress(Exception):
+                    await self.bot.delete_message(tg_user.id, sent.message_id)
+            finally:
+                bypass.reset(token)
             incoming = sent.model_copy(update={"from_user": tg_user})
             conversation.cards = []
             conversation.alerts = []
@@ -379,4 +566,6 @@ def install(app: web.Application, bot: Bot | None = None, dispatcher: Dispatcher
     app.router.add_get("/miniapp/api/bootstrap", adapter.bootstrap)
     app.router.add_post("/miniapp/api/action", adapter.action)
     app.router.add_post("/miniapp/api/upload", adapter.upload)
+    app.router.add_post("/miniapp/api/inbox", adapter.inbox)
+    app.router.add_get("/miniapp/api/inbox", adapter.inbox)
     app.router.add_static("/miniapp/assets/", STATIC, show_index=False)
